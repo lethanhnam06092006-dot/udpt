@@ -1,0 +1,118 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: library-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-librarydb}
+      POSTGRES_USER: ${POSTGRES_USER:-library_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-library_pass_dev}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-library_user} -d ${POSTGRES_DB:-librarydb}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - library-net
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    container_name: library-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-library_mq}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-library_mq_pass_dev}
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MGMT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    networks:
+      - library-net
+
+  library-api:
+    build:
+      context: .
+      dockerfile: src/Library.Api/Dockerfile
+    container_name: library-api
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__LibraryDb: Host=postgres;Port=5432;Database=${POSTGRES_DB:-librarydb};Username=${POSTGRES_USER:-library_user};Password=${POSTGRES_PASSWORD:-library_pass_dev}
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: ${RABBITMQ_USER:-library_mq}
+      RabbitMq__Password: ${RABBITMQ_PASS:-library_mq_pass_dev}
+      RabbitMq__MaxRetries: ${WORKER_MAX_RETRIES:-3}
+      LibraryPolicy__ReservationExpireDays: ${RESERVATION_EXPIRE_DAYS:-3}
+      LibraryPolicy__LoanDueDays: ${LOAN_DUE_DAYS:-14}
+      Outbox__PollIntervalSeconds: ${OUTBOX_POLL_SECONDS:-3}
+    ports:
+      - "${LIBRARY_API_PORT:-5000}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - library-net
+
+  library-worker:
+    build:
+      context: .
+      dockerfile: src/Library.Worker/Dockerfile
+    container_name: library-worker
+    restart: unless-stopped
+    environment:
+      DOTNET_ENVIRONMENT: Production
+      ConnectionStrings__LibraryDb: Host=postgres;Port=5432;Database=${POSTGRES_DB:-librarydb};Username=${POSTGRES_USER:-library_user};Password=${POSTGRES_PASSWORD:-library_pass_dev}
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: ${RABBITMQ_USER:-library_mq}
+      RabbitMq__Password: ${RABBITMQ_PASS:-library_mq_pass_dev}
+      RabbitMq__MaxRetries: ${WORKER_MAX_RETRIES:-3}
+      LibraryPolicy__ReservationExpireDays: ${RESERVATION_EXPIRE_DAYS:-3}
+      LibraryPolicy__LoanDueDays: ${LOAN_DUE_DAYS:-14}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - library-net
+
+  library-client:
+    build:
+      context: .
+      dockerfile: src/Library.Client/Dockerfile
+    container_name: library-client
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      LibraryApi__BaseUrl: http://library-api:8080
+    ports:
+      - "${LIBRARY_CLIENT_PORT:-8080}:8080"
+    depends_on:
+      library-api:
+        condition: service_started
+    networks:
+      - library-net
+
+volumes:
+  pg_data:
+  rabbitmq_data:
+
+networks:
+  library-net:
+    driver: bridge

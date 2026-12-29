@@ -1,0 +1,62 @@
+@api = http://localhost:5000
+@user1 = 11111111-1111-1111-1111-111111111101
+@user2 = 11111111-1111-1111-1111-111111111102
+@bookAvailable = 22222222-2222-2222-2222-222222222201
+@bookOneCopy = 22222222-2222-2222-2222-222222222202
+@bookOutOfStock = 22222222-2222-2222-2222-222222222205
+
+### Health Check
+GET {{api}}/health
+
+### Stats
+GET {{api}}/stats
+
+### 1. Danh sách sách
+GET {{api}}/books
+
+### Tìm kiếm sách theo từ khóa
+GET {{api}}/books?search=Distributed&availableOnly=true
+
+### 2. Chi tiết sách
+GET {{api}}/books/{{bookAvailable}}
+
+### Danh sách người dùng
+GET {{api}}/users
+
+### 3. Gửi yêu cầu đặt mượn sách (còn sách -> Worker chuyển Reserved)
+POST {{api}}/reservations
+Content-Type: application/json
+X-Correlation-ID: demo-cid-001
+
+{
+  "bookId": "{{bookAvailable}}",
+  "userId": "{{user1}}",
+  "note": "Đặt mượn sách nghiên cứu"
+}
+
+### Gửi yêu cầu đặt mượn sách đã hết (0 bản -> Worker chuyển Rejected)
+POST {{api}}/reservations
+Content-Type: application/json
+X-Correlation-ID: demo-cid-002
+
+{
+  "bookId": "{{bookOutOfStock}}",
+  "userId": "{{user2}}",
+  "note": "Thử đặt sách hết bản"
+}
+
+### 4. Tra cứu trạng thái theo Reservation ID (thay bằng ID trả về)
+@reservationId = 00000000-0000-0000-0000-000000000000
+GET {{api}}/reservations/{{reservationId}}
+
+### 5. Danh sách sách đã đặt / đang mượn của người dùng
+GET {{api}}/users/{{user1}}/reservations
+
+### Danh sách tất cả yêu cầu đặt mượn
+GET {{api}}/reservations
+
+### Nhận sách (Reserved -> Borrowed)
+POST {{api}}/reservations/{{reservationId}}/borrow
+
+### Trả sách (Borrowed -> Returned, cộng lại số bản khả dụng)
+POST {{api}}/reservations/{{reservationId}}/return
