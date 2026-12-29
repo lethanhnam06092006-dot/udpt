@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Thư viện Phân tán — Đề tài 20</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">TV</div>
+        <div>
+          <h1>Thư viện Phân tán</h1>
+          <p class="subtitle">Hệ thống đặt mượn sách bất đồng bộ • .NET 10 / RabbitMQ / PostgreSQL</p>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div id="health-pill" class="health-pill loading" title="Trạng thái kết nối hệ thống">
+          <span class="dot"></span>
+          <span id="health-text">Đang kiểm tra…</span>
+        </div>
+
+        <label class="user-picker">
+          <span>Người dùng:</span>
+          <select id="active-user-select" aria-label="Chọn người dùng"></select>
+        </label>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <section class="stats-grid" aria-label="Thống kê hệ thống">
+      <div class="stat-card">
+        <span class="stat-label">Tổng đầu sách</span>
+        <strong id="stat-books">—</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Bản khả dụng / Tổng</span>
+        <strong id="stat-copies">—</strong>
+      </div>
+      <div class="stat-card accent-pending">
+        <span class="stat-label">Pending</span>
+        <strong id="stat-pending">—</strong>
+      </div>
+      <div class="stat-card accent-reserved">
+        <span class="stat-label">Reserved</span>
+        <strong id="stat-reserved">—</strong>
+      </div>
+      <div class="stat-card accent-borrowed">
+        <span class="stat-label">Borrowed</span>
+        <strong id="stat-borrowed">—</strong>
+      </div>
+      <div class="stat-card accent-rejected">
+        <span class="stat-label">Rejected</span>
+        <strong id="stat-rejected">—</strong>
+      </div>
+      <div class="stat-card accent-returned">
+        <span class="stat-label">Returned</span>
+        <strong id="stat-returned">—</strong>
+      </div>
+    </section>
+
+    <div id="outbox-banner" class="banner warning hidden">
+      <span>Có <strong id="outbox-count">0</strong> yêu cầu đang chờ trong Outbox để gửi lại RabbitMQ khi broker phục hồi.</span>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="catalog" role="tab">Tra cứu &amp; Đặt mượn sách</button>
+      <button class="tab" data-tab="my-reservations" role="tab">Sách của tôi</button>
+      <button class="tab" data-tab="all-reservations" role="tab">Giám sát toàn hệ thống</button>
+    </nav>
+
+    <!-- Tab 1: Catalog -->
+    <section id="tab-catalog" class="tab-panel active">
+      <div class="toolbar">
+        <input id="search-input" type="search" placeholder="Tìm theo tên sách, tác giả, ISBN…" />
+        <select id="category-filter">
+          <option value="">Tất cả thể loại</option>
+        </select>
+        <label class="checkbox-label">
+          <input id="available-only" type="checkbox" />
+          <span>Chỉ hiện còn bản khả dụng</span>
+        </label>
+        <button id="btn-open-add-book" class="btn secondary">+ Thêm sách</button>
+        <button id="btn-refresh-catalog" class="btn ghost">Làm mới</button>
+      </div>
+      <div id="books-grid" class="books-grid"></div>
+    </section>
+
+    <!-- Tab 2: My Reservations -->
+    <section id="tab-my-reservations" class="tab-panel">
+      <div class="toolbar">
+        <div class="status-chips" id="my-status-chips">
+          <button class="chip active" data-status="">Tất cả</button>
+          <button class="chip" data-status="Pending">Pending</button>
+          <button class="chip" data-status="Reserved">Reserved</button>
+          <button class="chip" data-status="Borrowed">Borrowed</button>
+          <button class="chip" data-status="Returned">Returned</button>
+          <button class="chip" data-status="Rejected">Rejected</button>
+        </div>
+        <button id="btn-refresh-mine" class="btn ghost">Làm mới</button>
+      </div>
+      <div id="my-reservations-list" class="table-wrap"></div>
+    </section>
+
+    <!-- Tab 3: System Monitor -->
+    <section id="tab-all-reservations" class="tab-panel">
+      <div class="toolbar">
+        <input id="lookup-id-input" type="text" placeholder="Tra cứu nhanh theo Reservation ID (GUID)…" />
+        <button id="btn-lookup-id" class="btn secondary">Tra cứu</button>
+        <select id="all-status-filter">
+          <option value="">Mọi trạng thái</option>
+          <option value="Pending">Pending</option>
+          <option value="Reserved">Reserved</option>
+          <option value="Borrowed">Borrowed</option>
+          <option value="Returned">Returned</option>
+          <option value="Rejected">Rejected</option>
+        </select>
+        <label class="checkbox-label">
+          <input id="auto-refresh-toggle" type="checkbox" checked />
+          <span>Tự động cập nhật (2s)</span>
+        </label>
+        <button id="btn-refresh-all" class="btn ghost">Làm mới</button>
+      </div>
+      <div id="lookup-result" class="hidden"></div>
+      <div id="all-reservations-list" class="table-wrap"></div>
+    </section>
+  </main>
+
+  <!-- Reserve / Detail Modal -->
+  <div id="book-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="book-modal"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="modal-book-title">Chi tiết sách</h2>
+        <button class="icon-btn" data-close-modal="book-modal" aria-label="Đóng">✕</button>
+      </div>
+      <div id="modal-book-body" class="modal-body"></div>
+      <form id="reserve-form" class="modal-footer-form">
+        <input type="hidden" id="reserve-book-id" />
+        <label class="field">
+          <span>Ghi chú đặt mượn (tuỳ chọn)</span>
+          <input id="reserve-note" type="text" maxlength="200" placeholder="Ví dụ: Nhận sách chiều thứ 5…" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn ghost" data-close-modal="book-modal">Đóng</button>
+          <button type="submit" class="btn primary">Gửi yêu cầu đặt mượn</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add Book Modal -->
+  <div id="add-book-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="add-book-modal"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Thêm đầu sách mới</h2>
+        <button class="icon-btn" data-close-modal="add-book-modal" aria-label="Đóng">✕</button>
+      </div>
+      <form id="add-book-form" class="modal-body form-grid">
+        <label class="field">
+          <span>ISBN *</span>
+          <input name="isbn" required maxlength="32" placeholder="978-..." />
+        </label>
+        <label class="field">
+          <span>Năm xuất bản</span>
+          <input name="publishedYear" type="number" min="1900" max="2100" value="2025" />
+        </label>
+        <label class="field span-2">
+          <span>Tên sách *</span>
+          <input name="title" required maxlength="250" />
+        </label>
+        <label class="field">
+          <span>Tác giả *</span>
+          <input name="author" required maxlength="200" />
+        </label>
+        <label class="field">
+          <span>Thể loại</span>
+          <input name="category" maxlength="100" value="Hệ thống phân tán" />
+        </label>
+        <label class="field">
+          <span>Tổng số bản *</span>
+          <input name="totalCopies" type="number" min="0" max="500" value="2" required />
+        </label>
+        <label class="field span-2">
+          <span>Mô tả ngắn</span>
+          <textarea name="description" rows="2" maxlength="1000"></textarea>
+        </label>
+        <div class="modal-actions span-2">
+          <button type="button" class="btn ghost" data-close-modal="add-book-modal">Hủy</button>
+          <button type="submit" class="btn primary">Lưu sách</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
